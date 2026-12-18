@@ -105,7 +105,10 @@ object AppWatchdog {
         }
         val top = (ActivityUtils.probeDisplay(displayId) as? ActivityUtils.DisplayOccupancy.Occupied)?.topPackage
         if (top != null) {
-            if (targetPackage == null) Ln.i("AppWatchdog: target acquired: $top")
+            if (targetPackage == null) {
+                Ln.i("AppWatchdog: target acquired: $top")
+                WindowInsetsDiagnostics.schedule(displayId, top)
+            }
             targetPackage = top
             // 拉回、重启后换了新任务，或起跑那一下任务还没建好，都靠巡检补；同一任务只试一次
             ActivityUtils.excludeFromRecents(top, displayId)
