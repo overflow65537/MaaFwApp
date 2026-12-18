@@ -3,6 +3,7 @@ package com.aliothmoon.maafw.third.wrappers;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.hardware.display.VirtualDisplay;
+import android.os.Build;
 import android.os.Handler;
 import android.view.Display;
 import android.view.Surface;
@@ -156,6 +157,54 @@ public final class DisplayManager {
         }
     }
 
+    /**
+     * 返回用于排障的 DisplayInfo 字段摘要，重点是 OEM 可能注入的 cutout 与圆角。
+     */
+    public String describeDisplay(int displayId) {
+        try {
+            Object displayInfo = getGetDisplayInfoMethod().invoke(manager, displayId);
+            if (displayInfo == null) {
+                return "DisplayInfo=null";
+            }
+            StringBuilder out = new StringBuilder();
+            appendDisplayInfoField(out, displayInfo, "logicalWidth");
+            appendDisplayInfoField(out, displayInfo, "logicalHeight");
+            appendDisplayInfoField(out, displayInfo, "logicalDensityDpi");
+            appendDisplayInfoField(out, displayInfo, "rotation");
+            appendDisplayInfoField(out, displayInfo, "displayCutout");
+            appendDisplayInfoField(out, displayInfo, "roundedCorners");
+            appendDisplayInfoField(out, displayInfo, "displayShape");
+            return out.toString();
+        } catch (ReflectiveOperationException e) {
+            return "unavailable: " + e;
+        }
+    }
+
+    private static void appendDisplayInfoField(StringBuilder out, Object displayInfo, String name) {
+        if (out.length() > 0) {
+            out.append(", ");
+        }
+        out.append(name).append('=');
+        try {
+            Field field = null;
+            for (Class<?> cls = displayInfo.getClass(); cls != null && field == null; cls = cls.getSuperclass()) {
+                try {
+                    field = cls.getDeclaredField(name);
+                } catch (NoSuchFieldException ignored) {
+                    // 继续向父类找
+                }
+            }
+            if (field == null) {
+                out.append("<missing>");
+                return;
+            }
+            field.setAccessible(true);
+            out.append(field.get(displayInfo));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            out.append('<').append(e.getClass().getSimpleName()).append('>');
+        }
+    }
+
     public int[] getDisplayIds() {
         try {
             return (int[]) manager.getClass().getMethod("getDisplayIds").invoke(manager);
@@ -183,6 +232,63 @@ public final class DisplayManager {
         ctor.setAccessible(true);
         android.hardware.display.DisplayManager dm = ctor.newInstance(FakeContext.get());
         return dm.createVirtualDisplay(name, width, height, dpi, surface, flags);
+    }
+
+    /**
+     * Android 14+：用 VirtualDisplayConfig 显式声明空 cutout 创建虚拟屏。
+     *
+     * 旧重载无法携带 DisplayCutout；部分 ROM（例如一加 ColorOS）会把主屏挖孔的
+     * 安全区带给虚拟屏，横屏游戏随后把 UI 向左右中心内缩。
+     */
+    public VirtualDisplay createVirtualDisplayNoCutout(
+            String name,
+            int width,
+            int height,
+            int dpi,
+            Surface surface,
+            int flags
+    ) throws Exception {
+        if (Build.VERSION.SDK_INT < 34) {
+            throw new UnsupportedOperationException("VirtualDisplayConfig requires Android 14+");
+        }
+
+        Class<?> configClass = Class.forName("android.hardware.display.VirtualDisplayConfig");
+        Class<?> builderClass = Class.forName("android.hardware.display.VirtualDisplayConfig$Builder");
+        Object builder = builderClass
+                .getConstructor(String.class, int.class, int.class, int.class)
+                .newInstance(name, width, height, dpi);
+        builderClass.getMethod("setFlags", int.class).invoke(builder, flags);
+        builderClass.getMethod("setSurface", Surface.class).invoke(builder, surface);
+
+        Class<?> cutoutClass = Class.forName("android.view.DisplayCutout");
+        Object noCutout = cutoutClass.getField("NO_CUTOUT").get(null);
+        builderClass.getMethod("setDisplayCutout", cutoutClass).invoke(builder, noCutout);
+        Object config = builderClass.getMethod("build").invoke(builder);
+
+        Constructor<android.hardware.display.DisplayManager> ctor =
+                android.hardware.display.DisplayManager.class.getDeclaredConstructor(Context.class);
+        ctor.setAccessible(true);
+        android.hardware.display.DisplayManager dm = ctor.newInstance(FakeContext.get());
+        try {
+            try {
+                Method create = android.hardware.display.DisplayManager.class
+                        .getMethod("createVirtualDisplay", configClass);
+                return (VirtualDisplay) create.invoke(dm, config);
+            } catch (NoSuchMethodException e) {
+                Method create = android.hardware.display.DisplayManager.class
+                        .getMethod("createVirtualDisplay", configClass, Handler.class, VirtualDisplay.Callback.class);
+                return (VirtualDisplay) create.invoke(dm, config, null, null);
+            }
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof SecurityException) {
+                throw (SecurityException) cause;
+            }
+            if (cause instanceof Exception) {
+                throw (Exception) cause;
+            }
+            throw e;
+        }
     }
 
     public DisplayListenerHandle registerDisplayListener(DisplayListener listener, Handler handler) {

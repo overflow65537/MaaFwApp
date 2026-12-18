@@ -126,8 +126,7 @@ object VirtualDisplayManager {
         val base = baseFlags()
         val tiers = flagTiers(Build.VERSION.SDK_INT).map { tier -> tier.fold(base, Int::or) }
         val (tier, vd) = createWithFallback(tiers) { flags ->
-            ServiceManager.getDisplayManager()
-                .createNewVirtualDisplay(VD_NAME, cfg.width, cfg.height, cfg.dpi, surface, flags)
+            createVirtualDisplayForTier(surface, cfg, flags)
         }
         val flags = tiers[tier]
         flagTier.set(tier)
@@ -172,6 +171,49 @@ object VirtualDisplayManager {
                     Ln.i("setForcedDisplaySize(${cfg.width}x${cfg.height}) applied")
                 }.onFailure { e -> Ln.w("setForcedDisplaySize failed: ${e.message}") }
             }
+        }
+
+        logDisplayDiagnostics(vdId)
+    }
+
+    /**
+     * Android 14+ 优先走 VirtualDisplayConfig，并显式写入空 cutout。
+     *
+     * ColorOS 等 ROM 在旧重载下会把主屏挖孔安全区带给虚拟屏，横屏游戏
+     * 因此把左右两侧 UI 向中心缩。新路径失败（反射接口缺失等）时回退旧路径。
+     */
+    private fun createVirtualDisplayForTier(surface: Surface, cfg: DisplayConfig, flags: Int): VirtualDisplay {
+        if (Build.VERSION.SDK_INT >= AndroidVersions.API_34_ANDROID_14) {
+            try {
+                val vd = ServiceManager.getDisplayManager().createVirtualDisplayNoCutout(
+                    VD_NAME,
+                    cfg.width,
+                    cfg.height,
+                    cfg.dpi,
+                    surface,
+                    flags,
+                )
+                if (vd != null) {
+                    Ln.i("VD create path: VirtualDisplayConfig(NO_CUTOUT)")
+                    return vd
+                }
+                Ln.w("VirtualDisplayConfig path returned null, falling back to legacy createVirtualDisplay")
+            } catch (e: SecurityException) {
+                throw e
+            } catch (e: Exception) {
+                Ln.w("VirtualDisplayConfig path failed, falling back to legacy createVirtualDisplay", e)
+            }
+        }
+        return ServiceManager.getDisplayManager()
+            .createNewVirtualDisplay(VD_NAME, cfg.width, cfg.height, cfg.dpi, surface, flags)
+    }
+
+    private fun logDisplayDiagnostics(vdId: Int) {
+        try {
+            val diagnostics = ServiceManager.getDisplayManager().describeDisplay(vdId)
+            Ln.i("VD display info: $diagnostics")
+        } catch (e: Exception) {
+            Ln.w("VD display diagnostics failed", e)
         }
     }
 
