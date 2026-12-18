@@ -12,8 +12,8 @@ import com.aliothmoon.maafw.third.Ln
 internal object WindowInsetsDiagnostics {
 
     private const val DELAY_MS = 15_000L
-    private const val MAX_DISPLAY_LINES = 90
-    private const val MAX_WINDOW_LINES = 90
+    private const val MAX_DISPLAY_LINES = 180
+    private const val MAX_WINDOW_LINES = 110
 
     fun schedule(displayId: Int, packageName: String?) {
         if (displayId <= 0) {
@@ -64,41 +64,18 @@ internal object WindowInsetsDiagnostics {
             if (line.startsWith("  Display: mDisplayId=")) {
                 break
             }
-            if (isDisplayDiagnosticLine(line)) {
-                out += line
-                if (out.size >= MAX_DISPLAY_LINES) {
-                    break
-                }
+            out += line
+            if (out.size >= MAX_DISPLAY_LINES) {
+                break
             }
         }
         return out
     }
 
-    private fun isDisplayDiagnosticLine(line: String): Boolean {
-        val t = line.trimStart()
-        return t.startsWith("init=") ||
-            t.startsWith("overrideConfig=") ||
-            t.startsWith("mCurrentFocus=") ||
-            t.startsWith("mFocusedApp=") ||
-            t.startsWith("DisplayFrames ") ||
-            t.startsWith("ROTATION_") ||
-            t.startsWith("WindowInsetsStateController") ||
-            t.startsWith("InsetsState") ||
-            t.startsWith("mDisplayFrame=") ||
-            t.startsWith("mDisplayCutout=") ||
-            t.startsWith("mRoundedCorners=") ||
-            t.startsWith("mRoundedCornerFrame=") ||
-            t.startsWith("mDisplayShape=") ||
-            t.startsWith("InsetsSource ") ||
-            t.startsWith("mDecorInsetsInfo:") ||
-            t.startsWith("mLastLetterboxDetails=") ||
-            t.startsWith("mNavigationBarPosition=") ||
-            t.startsWith("mTopIsFullscreen=")
-    }
-
     private fun extractWindowSection(lines: List<String>, packageName: String): List<String> {
         val start = lines.indexOfFirst { line ->
-            line.trimStart().startsWith("Window #") && line.contains(packageName)
+            val t = line.trimStart()
+            t.startsWith("Window #") && t.contains("Window{") && line.contains(packageName)
         }
         if (start < 0) {
             return emptyList()
